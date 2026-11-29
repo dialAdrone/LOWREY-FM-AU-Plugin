@@ -1,0 +1,54 @@
+# Builds Lowrey FM's Audio Unit for Logic on GitHub's Mac machines, checks it with
+# Apple's own AU test (auval), and offers it as a download on the run's page.
+name: Build the Logic plugin
+
+on:
+  push:
+    paths: [ "main.c", "fm1.h", "plugin/**", ".github/workflows/plugin.yml" ]
+  workflow_dispatch:
+
+jobs:
+  mac:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        run: >
+          cmake -S plugin -B build -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
+
+      - name: Build
+        run: cmake --build build --config Release --parallel 4
+
+      - name: Find and sign (ad hoc)
+        run: |
+          COMP=$(find build -name "Lowrey FM.component" -type d | head -1)
+          APP=$(find build -name "Lowrey FM.app" -type d | head -1)
+          echo "COMP=$COMP" >> $GITHUB_ENV
+          echo "APP=$APP" >> $GITHUB_ENV
+          ls -la "$COMP/Contents/Resources"
+          codesign --force --sign - "$COMP/Contents/Resources/LowreyFirmware.dylib"
+          codesign --force --deep --sign - "$COMP"
+          codesign --force --sign - "$APP/Contents/Resources/LowreyFirmware.dylib"
+          codesign --force --deep --sign - "$APP"
+
+      - name: Check with Apple's AU validator
+        run: |
+          mkdir -p ~/Library/Audio/Plug-Ins/Components
+          cp -R "$COMP" ~/Library/Audio/Plug-Ins/Components/
+          killall -9 AudioComponentRegistrar 2>/dev/null || true
+          sleep 2
+          auval -a | grep -i lowrey || true
+          auval -v aumu Lwfm Dlad
+
+      - name: Package
+        run: |
+          mkdir out
+          ditto -c -k --keepParent "$COMP" "out/Lowrey-FM-AU.zip"
+          ditto -c -k --keepParent "$APP" "out/Lowrey-FM-Standalone.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Lowrey-FM-for-Logic
+          path: out/*.zip
