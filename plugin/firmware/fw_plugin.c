@@ -4,6 +4,7 @@
  * has its own firmware with its own settings. */
 #include <stddef.h>
 #include <string.h>
+#define LOWREY_OWN_MASTER                 /* (no platform volume here: Lowrey FM follows MASTER itself) */
 #include "main.c"
 
 #define LFM_API __attribute__((visibility("default")))
@@ -58,7 +59,18 @@ int fm1_battery(void) { return FM1_BATTERY_USB; }
 
 /* ---- for the plugin ---- */
 LFM_API int lfm_version(void) { return 1; }
-LFM_API void lfm_setup(void) { setup(); }
+/* the plugin keeps the firmware's own colours (no theme knobs) */
+static void lfm_default_colours(void) { g_main_theme = 7u; g_btn_theme = 0u; apply_themes(); g_need_full_clear = 1; }
+LFM_API void lfm_setup(void) { setup(); lfm_default_colours(); }
+/* the Mellotron flute layer on or off (as holding SAVE on the FM-1) */
+LFM_API void lfm_mel_toggle(void) {
+    if (g_mel_level > 0.005f) { g_mel_last = g_mel_level; g_mel_level = 0.0f; }
+    else g_mel_level = g_mel_last > 0.005f ? g_mel_last : 0.9f;
+}
+LFM_API int lfm_mel_on(void) { return g_mel_level > 0.005f; }
+/* the TAPE on or off (as holding FX on the FM-1) */
+LFM_API void lfm_tape_toggle(void) { tape_toggle(); }
+LFM_API int lfm_tape_on(void) { return tape_is_on(); }
 /* one block of 256 frames at 44.1 kHz, then loop(): interleaved stereo, -1..1 */
 LFM_API const float *lfm_block(void) {
     audio(lfm_abuf, FM1_AUDIO_BLOCK);
@@ -88,8 +100,11 @@ LFM_API int lfm_get_tempo(void) { return g_seq_bpm; }
 typedef struct {
     uint32_t magic; int32_t mode;
     float rev_mix, rev_decay, dly_mix, dly_time, dly_fb, attack, decay, filter;
+    float rev_tone, dly_tone, tape_drive, tape_wow, tape_flut, tape_hiss; int32_t rev_type;   /* (LFM2 on) */
 } LfmExtra;
-#define LFM_EXTRA_MAGIC 0x4C464D31u   /* "LFM1" */
+#define LFM_EXTRA_MAGIC 0x4C464D32u   /* "LFM2" */
+#define LFM_EXTRA_MAGIC1 0x4C464D31u  /* "LFM1": the first, without the FMEL-1 effects' settings */
+#define LFM_EXTRA1_SIZE (2u * 4u + 8u * 4u)
 LFM_API int lfm_state_size(void) { return (int)(sizeof(SavedState) + sizeof(LfmExtra)); }
 LFM_API int lfm_get_mode(void);
 LFM_API void lfm_set_mode(int m);
@@ -98,7 +113,8 @@ LFM_API int lfm_get_state(void *buf, int max) {
     SavedState st; memset(&st, 0, sizeof st);
     store_snapshot(&st);
     LfmExtra ex = { LFM_EXTRA_MAGIC, lfm_get_mode(), g_rev_mix, g_rev_decay, g_dly_mix, g_dly_time, g_dly_feedback,
-                    g_attack, g_decay, g_filter_cutoff };
+                    g_attack, g_decay, g_filter_cutoff, g_rev_tone, g_dly_tone, g_tape_drive, g_tape_wow, g_tape_flut,
+                    g_tape_hiss, g_rev_type };
     memcpy(buf, &st, sizeof st);
     memcpy((uint8_t *)buf + sizeof st, &ex, sizeof ex);
     return lfm_state_size();
@@ -108,23 +124,30 @@ LFM_API void lfm_set_state(const void *buf, int len) {
     fm1_store_save(STORE_SLOT, buf, (uint32_t)sizeof(SavedState));
     store_load();
     if (g_view == VIEW_SPLASH) g_view = VIEW_HOME;
-    if (len >= lfm_state_size()) {
-        LfmExtra ex; memcpy(&ex, (const uint8_t *)buf + sizeof(SavedState), sizeof ex);
-        if (ex.magic == LFM_EXTRA_MAGIC) {
+    if (len >= (int)(sizeof(SavedState) + LFM_EXTRA1_SIZE)) {
+        LfmExtra ex; memset(&ex, 0, sizeof ex);
+        int have = len - (int)sizeof(SavedState);
+        memcpy(&ex, (const uint8_t *)buf + sizeof(SavedState), (size_t)(have < (int)sizeof ex ? have : (int)sizeof ex));
+        if (ex.magic == LFM_EXTRA_MAGIC && have >= (int)sizeof ex) {
+            g_rev_tone = clamp01(ex.rev_tone); g_dly_tone = clamp01(ex.dly_tone); g_rev_type = ex.rev_type ? 1 : 0;
+            g_tape_drive = clamp01(ex.tape_drive); g_tape_wow = clamp01(ex.tape_wow);
+            g_tape_flut = clamp01(ex.tape_flut); g_tape_hiss = clamp01(ex.tape_hiss);
+        }
+        if (ex.magic == LFM_EXTRA_MAGIC || ex.magic == LFM_EXTRA_MAGIC1) {
             g_rev_mix = clamp01(ex.rev_mix); g_rev_decay = clamp01(ex.rev_decay);
             g_dly_mix = clamp01(ex.dly_mix); g_dly_time = clamp01(ex.dly_time); g_dly_feedback = clamp01(ex.dly_fb);
             g_attack = clamp01(ex.attack); g_decay = clamp01(ex.decay); g_filter_cutoff = clamp01(ex.filter);
             if (ex.mode >= 0) lfm_set_mode(ex.mode);
         }
     }
-    g_need_full_clear = 1;
+    lfm_default_colours();
 }
 
 /* ---- modes: what the plugin's MODE knob steps through ---- */
-enum { LM_A, LM_B, LM_C, LM_WAVES, LM_POCKET, LM_RHYTHM, LM_DSEQ, LM_SEQ, LM_REVERB, LM_DELAY, LM_ENV, LM_GLOBAL, LM_COUNT };
+enum { LM_A, LM_B, LM_C, LM_WAVES, LM_POCKET, LM_OMNI, LM_RHYTHM, LM_DSEQ, LM_SEQ, LM_REVERB, LM_DELAY, LM_TAPE, LM_ENV, LM_GLOBAL, LM_COUNT };
 static const char *const LFM_MODE_NAME[LM_COUNT] = {
-    "BANK A", "BANK B", "BANK C", "WAVES", "POCKET", "RHYTHM", "DRUM SEQ", "SEQUENCER",
-    "REVERB", "DELAY", "ENVELOPE", "GLOBAL" };
+    "BANK A", "BANK B", "BANK C", "WAVES", "POCKET", "OMNI", "RHYTHM", "DRUM SEQ", "SEQUENCER",
+    "REVERB", "ECHO", "TAPE", "ENVELOPE", "GLOBAL" };
 LFM_API int lfm_mode_count(void) { return LM_COUNT; }
 LFM_API const char *lfm_mode_name(int m) { return (m >= 0 && m < LM_COUNT) ? LFM_MODE_NAME[m] : ""; }
 LFM_API int lfm_get_mode(void) {
@@ -133,6 +156,7 @@ LFM_API int lfm_get_mode(void) {
     case VIEW_ENV_AD: return LM_ENV;
     case VIEW_FX_REVERB: return LM_REVERB;
     case VIEW_FX_DELAY: return LM_DELAY;
+    case VIEW_FX_TAPE: return LM_TAPE;
     case VIEW_DSEQ: return LM_DSEQ;
     case VIEW_SEQ: return LM_SEQ;
     default: break;
@@ -140,14 +164,14 @@ LFM_API int lfm_get_mode(void) {
     if (g_view != VIEW_HOME) return -1;               /* the start screen, a picture */
     switch (g_bank) {
     case 0: return LM_A; case 1: return LM_B; case 2: return LM_C; case 4: return LM_WAVES;
-    case BANK_POCKET: return LM_POCKET; case BANK_RHYTHM: return LM_RHYTHM;
+    case BANK_POCKET: return LM_POCKET; case BANK_OMNI: return LM_OMNI; case BANK_RHYTHM: return LM_RHYTHM;
     default: return -1;
     }
 }
 LFM_API void lfm_set_mode(int m) {
-    static const int BANK_OF[5] = { 0, 1, 2, 4, BANK_POCKET };
+    static const int BANK_OF[6] = { 0, 1, 2, 4, BANK_POCKET, BANK_OMNI };
     int snd = (g_bank == BANK_RHYTHM) ? g_snd_bank : g_bank;
-    if (m >= LM_A && m <= LM_POCKET) {
+    if (m >= LM_A && m <= LM_OMNI) {
         if (g_bank != BANK_OF[m]) switch_bank(BANK_OF[m]);
         g_view = VIEW_HOME;
     } else if (m == LM_RHYTHM || m == LM_DSEQ) {
@@ -158,22 +182,22 @@ LFM_API void lfm_set_mode(int m) {
         g_view = VIEW_SEQ;
     } else if (m == LM_REVERB) g_view = VIEW_FX_REVERB;
     else if (m == LM_DELAY) g_view = VIEW_FX_DELAY;
+    else if (m == LM_TAPE) g_view = VIEW_FX_TAPE;
     else if (m == LM_ENV) g_view = VIEW_ENV_AD;
     else if (m == LM_GLOBAL) g_view = VIEW_GLOBAL;
     else return;
     g_need_full_clear = 1;
 }
 
-/* what each knob does right now (0..3: K1..K4, 4: ALGORITHM, 5: PRESETS) */
+/* what each knob does right now (0..3: K1..K4) */
 LFM_API const char *lfm_knob_label(int k) {
-    if (k == 5) return "CARD COLOR";
-    if (k == 4) return (g_bank == BANK_RHYTHM && (g_view == VIEW_HOME || g_view == VIEW_DSEQ)) ? "TEMPO" : "SCREEN COLOR";
     static const char *const HOME_[4] = { "REVERB", "DELAY", "DECAY", "FILTER" };
     static const char *const RHY_[4] = { "REVERB", "DELAY", "DRUM VOL", "DRUM TONE" };
     static const char *const DSEQ_[4] = { "TEMPO", "LENGTH", "DRUM VOL", "DRUM TONE" };
     static const char *const SEQ_[4] = { "TEMPO", "LENGTH", "GATE", "SWING" };
-    static const char *const REV_[4] = { "REVERB", "REV SIZE", "DECAY", "FILTER" };
-    static const char *const DLY_[4] = { "DELAY", "DLY TIME", "FEEDBACK", "FILTER" };
+    static const char *const REV_[4] = { "MIX", "SIZE", "TONE", "TYPE" };
+    static const char *const DLY_[4] = { "MIX", "TIME", "REPEATS", "TONE" };
+    static const char *const TAPE_[4] = { "DRIVE", "WOW", "FLUTTER", "HISS" };
     static const char *const ENV_[4] = { "MELLOTRON", "ATTACK", "DECAY", "FILTER" };
     static const char *const GLO_[4] = { "VALUE", "", "", "" };
     if (k < 0 || k > 3) return "";
@@ -183,6 +207,7 @@ LFM_API const char *lfm_knob_label(int k) {
     case VIEW_SEQ: return SEQ_[k];
     case VIEW_FX_REVERB: return REV_[k];
     case VIEW_FX_DELAY: return DLY_[k];
+    case VIEW_FX_TAPE: return TAPE_[k];
     case VIEW_ENV_AD: return ENV_[k];
     default: break;
     }
@@ -190,6 +215,10 @@ LFM_API const char *lfm_knob_label(int k) {
         if (k == 0) return "REVERB";
         if (k == 2) return "VOLUME";
         return (k == 1) ? PP_P1[g_pp_mode] : PP_P2[g_pp_mode];
+    }
+    if (g_bank == BANK_OMNI) {
+        static const char *const OMNI_[4] = { "REVERB", "SUSTAIN", "CHORD+BASS", "FILTER" };
+        return OMNI_[k];
     }
     if (g_bank == BANK_RHYTHM) return RHY_[k];
     return HOME_[k];
