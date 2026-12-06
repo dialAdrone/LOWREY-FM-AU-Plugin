@@ -3,7 +3,7 @@
 #   cmake -S plugin -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
 #   cmake --build build --config Release
 cmake_minimum_required (VERSION 3.22)
-project (LowreyFM VERSION 1.1.0 LANGUAGES C CXX)
+project (LowreyFM VERSION 1.2.0 LANGUAGES C CXX)
 set (CMAKE_CXX_STANDARD 17)
 
 include (FetchContent)
