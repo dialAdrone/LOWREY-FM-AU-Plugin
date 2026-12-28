@@ -58,7 +58,7 @@ int fm1_store_save(uint32_t s, const void *d, uint32_t l) {
 int fm1_battery(void) { return FM1_BATTERY_USB; }
 
 /* ---- for the plugin ---- */
-LFM_API int lfm_version(void) { return 1; }
+LFM_API int lfm_version(void) { return 2; }   /* (2: Lowrey FM 1.4) */
 /* the plugin keeps the firmware's own colours (no theme knobs) */
 static void lfm_default_colours(void) { g_main_theme = 7u; g_btn_theme = 0u; apply_themes(); g_need_full_clear = 1; }
 LFM_API void lfm_setup(void) { setup(); lfm_default_colours(); }
@@ -120,14 +120,22 @@ LFM_API int lfm_get_state(void *buf, int max) {
     return lfm_state_size();
 }
 LFM_API void lfm_set_state(const void *buf, int len) {
-    if (len < (int)sizeof(SavedState)) return;
-    fm1_store_save(STORE_SLOT, buf, (uint32_t)sizeof(SavedState));
+    /* (1.4) the firmware's part is as long as it was when saved: an older project's is shorter. Found by the extra
+     * settings' mark after it (LFM2, or LFM1's shorter block); none: all of it the firmware's */
+    int stl = len, have = 0;
+    {
+        uint32_t mg;
+        if (len >= (int)sizeof(LfmExtra)) { memcpy(&mg, (const uint8_t *)buf + len - (int)sizeof(LfmExtra), 4); if (mg == LFM_EXTRA_MAGIC) { stl = len - (int)sizeof(LfmExtra); have = (int)sizeof(LfmExtra); } }
+        if (!have && len >= (int)LFM_EXTRA1_SIZE) { memcpy(&mg, (const uint8_t *)buf + len - (int)LFM_EXTRA1_SIZE, 4); if (mg == LFM_EXTRA_MAGIC1) { stl = len - (int)LFM_EXTRA1_SIZE; have = (int)LFM_EXTRA1_SIZE; } }
+    }
+    if (stl > (int)sizeof(SavedState)) stl = (int)sizeof(SavedState);
+    if (stl < 16) return;
+    fm1_store_save(STORE_SLOT, buf, (uint32_t)stl);
     store_load();
     if (g_view == VIEW_SPLASH) g_view = VIEW_HOME;
-    if (len >= (int)(sizeof(SavedState) + LFM_EXTRA1_SIZE)) {
+    if (have) {
         LfmExtra ex; memset(&ex, 0, sizeof ex);
-        int have = len - (int)sizeof(SavedState);
-        memcpy(&ex, (const uint8_t *)buf + sizeof(SavedState), (size_t)(have < (int)sizeof ex ? have : (int)sizeof ex));
+        memcpy(&ex, (const uint8_t *)buf + (len - have), (size_t)have);
         if (ex.magic == LFM_EXTRA_MAGIC && have >= (int)sizeof ex) {
             g_rev_tone = clamp01(ex.rev_tone); g_dly_tone = clamp01(ex.dly_tone); g_rev_type = ex.rev_type ? 1 : 0;
             g_tape_drive = clamp01(ex.tape_drive); g_tape_wow = clamp01(ex.tape_wow);
@@ -144,10 +152,12 @@ LFM_API void lfm_set_state(const void *buf, int len) {
 }
 
 /* ---- modes: what the plugin's MODE knob steps through ---- */
-enum { LM_A, LM_B, LM_C, LM_WAVES, LM_POCKET, LM_OMNI, LM_RHYTHM, LM_DSEQ, LM_SEQ, LM_REVERB, LM_DELAY, LM_TAPE, LM_ENV, LM_GLOBAL, LM_COUNT };
+/* (1.4) the banks as SELECT steps through them on the FM-1, the organs, then the screens */
+enum { LM_A, LM_B, LM_C, LM_SHAPES, LM_XYLO, LM_POCKET, LM_FARFISA, LM_OMNI, LM_HAMMOND, LM_RHYTHM, LM_DSEQ, LM_SEQ, LM_ARP,
+       LM_REVERB, LM_DELAY, LM_TAPE, LM_WARM, LM_VIB, LM_CRUSH, LM_ENV, LM_GLOBAL, LM_COUNT };
 static const char *const LFM_MODE_NAME[LM_COUNT] = {
-    "BANK A", "BANK B", "BANK C", "WAVES", "POCKET", "OMNI", "RHYTHM", "DRUM SEQ", "SEQUENCER",
-    "REVERB", "ECHO", "TAPE", "ENVELOPE", "GLOBAL" };
+    "LOWREY", "THRIFT", "GLITCH", "SHAPES", "XYLO", "POCKET", "FARFISA", "OMNI", "HAMMOND", "RHYTHM", "DRUM SEQ", "SEQUENCER", "ARP",
+    "REVERB", "ECHO", "TAPE", "WARMTH", "VIBRATO", "CRUSH", "ENVELOPE", "GLOBAL" };
 LFM_API int lfm_mode_count(void) { return LM_COUNT; }
 LFM_API const char *lfm_mode_name(int m) { return (m >= 0 && m < LM_COUNT) ? LFM_MODE_NAME[m] : ""; }
 LFM_API int lfm_get_mode(void) {
@@ -159,20 +169,31 @@ LFM_API int lfm_get_mode(void) {
     case VIEW_FX_TAPE: return LM_TAPE;
     case VIEW_DSEQ: return LM_DSEQ;
     case VIEW_SEQ: return LM_SEQ;
+    case VIEW_ARP: return LM_ARP;
+    case VIEW_FX_WARM: return LM_WARM;
+    case VIEW_FX_VIB: return LM_VIB;
+    case VIEW_FX_CRUSH: return LM_CRUSH;
     default: break;
     }
     if (g_view != VIEW_HOME) return -1;               /* the start screen, a picture */
     switch (g_bank) {
-    case 0: return LM_A; case 1: return LM_B; case 2: return LM_C; case 4: return LM_WAVES;
+    case 0: return g_hm ? (g_org ? LM_FARFISA : LM_HAMMOND) : LM_A;
+    case 1: return LM_B; case 2: return LM_C; case BANK_SHAPES: return LM_SHAPES; case BANK_NES: return LM_XYLO;
     case BANK_POCKET: return LM_POCKET; case BANK_OMNI: return LM_OMNI; case BANK_RHYTHM: return LM_RHYTHM;
     default: return -1;
     }
 }
 LFM_API void lfm_set_mode(int m) {
-    static const int BANK_OF[6] = { 0, 1, 2, 4, BANK_POCKET, BANK_OMNI };
+    static const int BANK_OF[LM_HAMMOND + 1] = { 0, 1, 2, BANK_SHAPES, BANK_NES, BANK_POCKET, 0, BANK_OMNI, 0 };
     int snd = (g_bank == BANK_RHYTHM) ? g_snd_bank : g_bank;
-    if (m >= LM_A && m <= LM_OMNI) {
+    if (m >= LM_A && m <= LM_HAMMOND) {
         if (g_bank != BANK_OF[m]) switch_bank(BANK_OF[m]);
+        if (m == LM_FARFISA || m == LM_HAMMOND) {        /* (bank A's organs: FARFISA as on SELECT, HAMMOND as hold EDIT) */
+            int o = m == LM_FARFISA ? 1 : 0;
+            if (g_hm) org_switch(o); else { g_org = o; hm_enter(); }
+            g_orgs = (m == LM_HAMMOND);
+            if (g_orgs) g_orgs_last = 0;
+        } else if (m == LM_A && g_hm) { hm_exit(); g_orgs = 0; }   /* (the Lowrey: out of the organ) */
         g_view = VIEW_HOME;
     } else if (m == LM_RHYTHM || m == LM_DSEQ) {
         if (g_bank != BANK_RHYTHM) switch_bank(BANK_RHYTHM);
@@ -183,6 +204,10 @@ LFM_API void lfm_set_mode(int m) {
     } else if (m == LM_REVERB) g_view = VIEW_FX_REVERB;
     else if (m == LM_DELAY) g_view = VIEW_FX_DELAY;
     else if (m == LM_TAPE) g_view = VIEW_FX_TAPE;
+    else if (m == LM_WARM) g_view = VIEW_FX_WARM;
+    else if (m == LM_VIB) g_view = VIEW_FX_VIB;
+    else if (m == LM_CRUSH) g_view = VIEW_FX_CRUSH;
+    else if (m == LM_ARP) g_view = VIEW_ARP;
     else if (m == LM_ENV) g_view = VIEW_ENV_AD;
     else if (m == LM_GLOBAL) g_view = VIEW_GLOBAL;
     else return;
@@ -200,6 +225,12 @@ LFM_API const char *lfm_knob_label(int k) {
     static const char *const TAPE_[4] = { "DRIVE", "WOW", "FLUTTER", "HISS" };
     static const char *const ENV_[4] = { "MELLOTRON", "ATTACK", "DECAY", "FILTER" };
     static const char *const GLO_[4] = { "VALUE", "", "", "" };
+    static const char *const WARM_[4] = { "AMOUNT", "", "", "" };
+    static const char *const VIB_[4] = { "DEPTH", "RATE", "", "" };
+    static const char *const CRUSH_[4] = { "BITS", "RATE", "", "" };
+    static const char *const ARP_[4] = { "MODE", "RATE", "GATE", "" };
+    static const char *const ORG_[4] = { "REVERB", "WARMTH", "DECAY", "FILTER" };
+    static const char *const SHP_[4] = { "REVERB", "DELAY", "MODE", "FILTER" };
     if (k < 0 || k > 3) return "";
     switch (g_view) {
     case VIEW_GLOBAL: return GLO_[k];
@@ -209,13 +240,18 @@ LFM_API const char *lfm_knob_label(int k) {
     case VIEW_FX_DELAY: return DLY_[k];
     case VIEW_FX_TAPE: return TAPE_[k];
     case VIEW_ENV_AD: return ENV_[k];
+    case VIEW_FX_WARM: return WARM_[k];
+    case VIEW_FX_VIB: return VIB_[k];
+    case VIEW_FX_CRUSH: return CRUSH_[k];
+    case VIEW_ARP: return ARP_[k];
     default: break;
     }
-    if (g_bank == BANK_POCKET) {
-        if (k == 0) return "REVERB";
-        if (k == 2) return "VOLUME";
-        return (k == 1) ? PP_P1[g_pp_mode] : PP_P2[g_pp_mode];
+    if (g_bank == BANK_POCKET) {                     /* (1.4: POCKET's own four) */
+        static const char *const PK_[4] = { "REVERB", "DELAY", "VOLUME", "FILTER" };
+        return PK_[k];
     }
+    if (g_bank == 0 && g_hm) return ORG_[k];
+    if (g_bank == BANK_SHAPES) return SHP_[k];
     if (g_bank == BANK_OMNI) {
         static const char *const OMNI_[4] = { "REVERB", "SUSTAIN", "CHORD+BASS", "FILTER" };
         return OMNI_[k];
