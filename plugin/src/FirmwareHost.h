@@ -32,6 +32,26 @@ struct FirmwareHost
     const char* (*knobLabel)(int) = nullptr;
     int (*cardButton)(int, int) = nullptr;
     void (*click)(int, int) = nullptr;
+    // (1.4) the new window
+    int (*paramCount)() = nullptr;
+    const char* (*paramName)(int) = nullptr;
+    int (*paramSteps)(int) = nullptr;
+    float (*paramGet)(int) = nullptr;
+    void (*paramSet)(int, float) = nullptr;           // (audio thread)
+    const char* (*paramText)(int) = nullptr;
+    int (*tabCount)() = nullptr;
+    const char* (*tabName)(int) = nullptr;
+    int (*tabParam)(int, int) = nullptr;
+    int (*tabOn)(int) = nullptr;
+    void (*tabToggle)(int) = nullptr;                 // (audio thread)
+    int (*ctx)() = nullptr;
+    const char* (*ctxText)(int) = nullptr;
+    void (*boostStep)() = nullptr;                    // (audio thread)
+    const char* (*algoLabel)() = nullptr;
+    int (*midiShift)() = nullptr;
+    int (*beatOn)() = nullptr;
+    void (*beatToggle)() = nullptr;                   // (audio thread)
+    void (*home)() = nullptr;                         // (audio thread)
 
 private:
     void* handle = nullptr;

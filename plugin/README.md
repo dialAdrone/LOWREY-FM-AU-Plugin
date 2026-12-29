@@ -1,20 +1,28 @@
-# Lowrey FM for Logic (Audio Unit)
+# Lowrey FM plugin (Audio Unit) and standalone app
 
-The Lowrey FM firmware (`../main.c`) as an instrument plugin for Logic Pro: the same
+The Lowrey FM firmware (`../main.c`) as an instrument plugin for Logic Pro (and any Mac DAW that takes Audio Units) and a standalone app: the same
 code as on the FM-1, with its screen in the plugin's window.
 
-- **Cards:** click a card on the screen to switch that voice (or beat) on or off.
-  Hold it as you'd hold the FM-1's button.
-- **MODE knob:** steps through every bank and screen: LOWREY, THRIFT, GLITCH, SHAPES,
-  XYLO, POCKET, FARFISA, OMNI, HAMMOND, RHYTHM, the drum sequencer, the sequencer, ARP,
-  reverb, echo, tape, warmth, vibrato, crush, envelope and GLOBAL.
-- **Knobs:** labelled with what they do on the screen you're on.
-- **Tempo:** follows Logic's tempo (switch "Follow Logic's tempo" off to set it on the
-  screens, as on the FM-1).
-- **Drum sequencer:** click a drum's name to pick it, a step to turn it on or off; PLAY
-  and REC are under the screen. The sequencer: click a step to put the cursor there.
-- **Settings:** saved with your Logic project and in Logic's preset menu. Each copy of
-  the plugin has its own.
+**Free to use. Venmo: @wingnutmuseum to donate.**
+
+- **The screen:** always shows your bank. Click a card to switch that voice (or beat)
+  on or off; hold it as you'd hold the FM-1's button.
+- **MODE knob:** steps through the banks: LOWREY, THRIFT, GLITCH, SHAPES, XYLO, POCKET,
+  FARFISA, OMNI, HAMMOND, RHYTHM. (No sequencers: sequence it from your DAW.)
+- **Knobs:** TEMPO (on FARFISA: its presets; on OMNI: its bank slot), MELLO, and the
+  bank's four, laid out as on its screen.
+- **FX monitor:** click a tab (REV, ECHO, TAPE, WARM, VIB, CRUSH, ENV) to pick an effect,
+  drag its bars to change it, click ON/OFF (or the **FX** button) to switch it.
+- **ARP monitor:** drag a value up or down to change it; ON/OFF or the **ARP** button
+  switches the arpeggiator.
+- **OCT - / OCT +:** move the notes you play by an octave (up to two), as the FM-1's
+  keys do. HOLD as on the FM-1.
+- **FARFISA:** < VIB / VIB > pick the vibrato, BOOST steps the booster (OFF, MTB, MTB+,
+  ALL). **HAMMOND:** < LESLIE / LESLIE > set the Leslie.
+- **PLAY** starts or stops the RHYTHM bank's beat; **TAP** taps a tempo. The tempo
+  follows your DAW while FOLLOW DAW TEMPO is ticked.
+- **Settings:** saved with your project and in your DAW's preset menu. Each copy of
+  the plugin has its own. Drag the window's corner to make it bigger or smaller.
 
 ## Getting it
 

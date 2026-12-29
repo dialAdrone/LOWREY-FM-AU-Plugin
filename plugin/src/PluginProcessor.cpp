@@ -9,6 +9,7 @@ LowreyProcessor::LowreyProcessor()
 {
     fifoL.assign (16384, 0.0f);
     fifoR.assign (16384, 0.0f);
+    for (auto& ch : noteMap) for (auto& n : ch) n = -1;
     if (fw.load())
     {
         fw.setup();
@@ -59,16 +60,46 @@ void LowreyProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
     if (m >= 0) { fw.setMode (m); leftSplash = true; }
     const int c = pendingClick.exchange (-1);
     if (c >= 0) fw.click (c >> 16, c & 0xFFFF);
-    fw.keys (0u, heldButtons.load());
+    fw.keys (0u, heldButtons.load() | tappedButtons.exchange (0u));
     for (int e = 0; e < 7; ++e)
         if (const int d = encoder[e].exchange (0)) fw.turn (e, d);
+    for (uint32_t r = cmdR.load (std::memory_order_relaxed), w = cmdW.load (std::memory_order_acquire); r != w; ++r)
+    {
+        const Cmd& cm = cmdQ[r % cmdQ.size()];
+        switch (cm.kind)
+        {
+            case cmdParam: fw.paramSet (cm.a, cm.v); break;
+            case cmdTab:   fw.tabToggle (cm.a); break;
+            case cmdBoost: fw.boostStep(); break;
+            case cmdTempo: fw.tempo ((double) cm.v); break;
+            case cmdBeat:  fw.beatToggle(); break;
+            case cmdHome:  fw.home(); break;
+            default: break;
+        }
+        cmdR.store (r + 1, std::memory_order_release);
+    }
 
     // Logic's MIDI (the notes, any channel, as the FM-1's MIDI in)
     for (const auto meta : midi)
     {
         const auto* d = meta.data;
-        if (meta.numBytes >= 1 && d[0] < 0xF0)
-            fw.midi (d[0], meta.numBytes > 1 ? d[1] : 0, meta.numBytes > 2 ? d[2] : 0);
+        if (meta.numBytes < 1 || d[0] >= 0xF0) continue;
+        int st = d[0], d1 = meta.numBytes > 1 ? d[1] : 0, d2 = meta.numBytes > 2 ? d[2] : 0;
+        const int ty = st & 0xF0, ch = st & 15;
+        if (ty == 0x90 && d2 > 0)                      // OCT - / OCT +: the note moved (where the bank allows)
+        {
+            const int nt = juce::jlimit (0, 127, d1 + fw.midiShift()), old = noteMap[ch][d1 & 127];
+            if (old >= 0 && old != nt) fw.midi (0x80 | ch, old, 0);   // (struck again after OCT moved: the old one off)
+            noteMap[ch][d1 & 127] = (int16_t) nt; d1 = nt;
+        }
+        else if (ty == 0x80 || ty == 0x90)
+        {
+            const int nt = noteMap[ch][d1 & 127];
+            if (nt >= 0) { noteMap[ch][d1 & 127] = -1; d1 = nt; }
+        }
+        else if (ty == 0xB0 && (d1 == 120 || d1 == 123))
+            for (auto& slot : noteMap[ch]) slot = -1;
+        fw.midi (st, d1, d2);
     }
 
     // Logic's tempo
@@ -103,6 +134,15 @@ void LowreyProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
         const int used = interp[0].process (ratio, fifoL.data() + fifoRead, outL, n);
         if (outR) interp[1].process (ratio, fifoR.data() + fifoRead, outR, n);
         fifoRead += used;
+    }
+
+    // the meter: the loudest sample of this block (the window lets it fall back)
+    for (int chn = 0; chn < 2; ++chn)
+    {
+        const float* p = chn == 0 ? outL : (outR ? outR : outL);
+        float pk = 0.0f;
+        for (int i = 0; i < n; ++i) pk = juce::jmax (pk, std::abs (p[i]));
+        if (pk > peak[chn].load (std::memory_order_relaxed)) peak[chn].store (pk, std::memory_order_relaxed);
     }
 }
 

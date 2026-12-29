@@ -5,6 +5,7 @@
 #include <stddef.h>
 #include <string.h>
 #define LOWREY_OWN_MASTER                 /* (no platform volume here: Lowrey FM follows MASTER itself) */
+#define LFM_PLUGIN                        /* (1.4: no battery, no FM-1 how-to lines on the screen) */
 #include "main.c"
 
 #define LFM_API __attribute__((visibility("default")))
@@ -58,7 +59,7 @@ int fm1_store_save(uint32_t s, const void *d, uint32_t l) {
 int fm1_battery(void) { return FM1_BATTERY_USB; }
 
 /* ---- for the plugin ---- */
-LFM_API int lfm_version(void) { return 2; }   /* (2: Lowrey FM 1.4) */
+LFM_API int lfm_version(void) { return 3; }   /* (2: Lowrey FM 1.4; 3: its new window - the side monitors) */
 /* the plugin keeps the firmware's own colours (no theme knobs) */
 static void lfm_default_colours(void) { g_main_theme = 7u; g_btn_theme = 0u; apply_themes(); g_need_full_clear = 1; }
 LFM_API void lfm_setup(void) { setup(); lfm_default_colours(); }
@@ -228,7 +229,8 @@ LFM_API const char *lfm_knob_label(int k) {
     static const char *const WARM_[4] = { "AMOUNT", "", "", "" };
     static const char *const VIB_[4] = { "DEPTH", "RATE", "", "" };
     static const char *const CRUSH_[4] = { "BITS", "RATE", "", "" };
-    static const char *const ARP_[4] = { "MODE", "RATE", "GATE", "" };
+    static const char *const ARP_[4] = { "MODE", "RATE", "GATE", "OCTAVES" };
+    static const char *const ARPG_[4] = { "MODE", "GLIDE", "VIBRATO", "" };   /* (GLIDE, POLYGLD) */
     static const char *const ORG_[4] = { "REVERB", "WARMTH", "DECAY", "FILTER" };
     static const char *const SHP_[4] = { "REVERB", "DELAY", "MODE", "FILTER" };
     if (k < 0 || k > 3) return "";
@@ -243,7 +245,7 @@ LFM_API const char *lfm_knob_label(int k) {
     case VIEW_FX_WARM: return WARM_[k];
     case VIEW_FX_VIB: return VIB_[k];
     case VIEW_FX_CRUSH: return CRUSH_[k];
-    case VIEW_ARP: return ARP_[k];
+    case VIEW_ARP: return ARP_IS_GLIDE(g_arp_mode) ? ARPG_[k] : ARP_[k];
     default: break;
     }
     if (g_bank == BANK_POCKET) {                     /* (1.4: POCKET's own four) */
@@ -286,3 +288,185 @@ LFM_API void lfm_click(int x, int y) {
             if (x >= (int)SEQ_CX(i) && x < (int)(SEQ_CX(i) + SEQ_CW) && y >= (int)SEQ_CY(i) && y < (int)(SEQ_CY(i) + SEQ_CH)) { g_seq_cur = i; break; }
     }
 }
+
+/* ================= (1.4) the new window: the FX and ARP monitors, the organs' buttons =================
+ * The window reads these from its own thread (a glance at a number); everything that changes the
+ * firmware (lfm_param_set, lfm_tab_toggle, lfm_boost_step) is called by the plugin between audio blocks. */
+enum { LP_REV_MIX, LP_REV_SIZE, LP_REV_TONE, LP_REV_TYPE, LP_DLY_MIX, LP_DLY_TIME, LP_DLY_FB, LP_DLY_TONE,
+       LP_TAPE_DRIVE, LP_TAPE_WOW, LP_TAPE_FLUT, LP_TAPE_HISS, LP_WARM, LP_VIB_DEPTH, LP_VIB_RATE, LP_CR_BITS, LP_CR_RATE,
+       LP_ATTACK, LP_DECAY, LP_ARP_MODE, LP_ARP_RATE, LP_ARP_GATE, LP_ARP_OCT, LP_ARP_GLIDE, LP_ARP_VIB, LP_MELLO, LP_COUNT };
+static const char *const LP_NAME[LP_COUNT] = { "MIX", "SIZE", "TONE", "TYPE", "MIX", "TIME", "REPEATS", "TONE",
+    "DRIVE", "WOW", "FLUTTER", "HISS", "AMOUNT", "DEPTH", "RATE", "BITS", "RATE", "ATTACK", "DECAY",
+    "MODE", "RATE", "GATE", "OCT", "GLIDE", "VIBRATO", "MELLO" };
+LFM_API int lfm_param_count(void) { return LP_COUNT; }
+LFM_API const char *lfm_param_name(int p) {
+    if (p == LP_ARP_OCT && g_arp_mode == ARP_SWEEP) return "SPAN";
+    return (p >= 0 && p < LP_COUNT) ? LP_NAME[p] : "";
+}
+/* how many steps it has (0: smooth) */
+LFM_API int lfm_param_steps(int p) {
+    switch (p) {
+    case LP_REV_TYPE: return 2;
+    case LP_CR_BITS: case LP_CR_RATE: return 9;
+    case LP_ARP_MODE: return ARP_MODES - 1;          /* (UP .. POLYGLD: OFF is the ARP button) */
+    case LP_ARP_RATE: return ARP_RATES;
+    case LP_ARP_OCT: return 4;
+    default: return 0;
+    }
+}
+static int lp_arp_shown(void) { return g_arp_mode != ARP_OFF ? g_arp_mode : (g_arp_last != ARP_OFF ? g_arp_last : ARP_UP); }
+static float lp_step01(int i, int n) { return n > 1 ? (float)i / (float)(n - 1) : 0.0f; }
+static int lp_01step(float v, int n) { int i = (int)(clamp01(v) * (float)(n - 1) + 0.5f); return i < 0 ? 0 : (i >= n ? n - 1 : i); }
+/* 0..1, as its bar shows it */
+LFM_API float lfm_param_get(int p) {
+    switch (p) {
+    case LP_REV_MIX: return g_rev_mix;  case LP_REV_SIZE: return g_rev_decay;  case LP_REV_TONE: return g_rev_tone;
+    case LP_REV_TYPE: return g_rev_type ? 1.0f : 0.0f;
+    case LP_DLY_MIX: return g_dly_mix;  case LP_DLY_TIME: return g_dly_time;  case LP_DLY_FB: return g_dly_feedback;
+    case LP_DLY_TONE: return g_dly_tone;
+    case LP_TAPE_DRIVE: return tape_is_on() ? g_tape_drive : g_tape_last[0];
+    case LP_TAPE_WOW: return tape_is_on() ? g_tape_wow : g_tape_last[1];
+    case LP_TAPE_FLUT: return tape_is_on() ? g_tape_flut : g_tape_last[2];
+    case LP_TAPE_HISS: return tape_is_on() ? g_tape_hiss : g_tape_last[3];
+    case LP_WARM: return warm_is_on() ? g_warm : g_warm_last;
+    case LP_VIB_DEPTH: return vib_is_on() ? g_vib : g_vib_last;
+    case LP_VIB_RATE: return g_vib_rate;
+    case LP_CR_BITS: return lp_step01(crush_is_on() ? g_cr_b : g_cr_bl, 9);
+    case LP_CR_RATE: return lp_step01(crush_is_on() ? g_cr_r : g_cr_rl, 9);
+    case LP_ATTACK: return g_attack;  case LP_DECAY: return g_decay;
+    case LP_ARP_MODE: return lp_step01(lp_arp_shown() - 1, ARP_MODES - 1);
+    case LP_ARP_RATE: return lp_step01(g_arp_rate, ARP_RATES);
+    case LP_ARP_GATE: return (g_arp_gate - 0.1f) / 0.9f;
+    case LP_ARP_OCT: return lp_step01(g_arp_oct - 1, 4);
+    case LP_ARP_GLIDE: return g_arp_glide;  case LP_ARP_VIB: return g_arp_vib;
+    case LP_MELLO: return g_mel_level;
+    default: return 0.0f;
+    }
+}
+/* (an effect switched off keeps its settings: dragging one of them changes what it comes back on with) */
+LFM_API void lfm_param_set(int p, float v) {
+    v = clamp01(v);
+    switch (p) {
+    case LP_REV_MIX: g_rev_mix = v; break;  case LP_REV_SIZE: g_rev_decay = v; break;  case LP_REV_TONE: g_rev_tone = v; break;
+    case LP_REV_TYPE: g_rev_type = v >= 0.5f; break;
+    case LP_DLY_MIX: g_dly_mix = v; break;  case LP_DLY_TIME: g_dly_time = v; break;  case LP_DLY_FB: g_dly_feedback = v; break;
+    case LP_DLY_TONE: g_dly_tone = v; break;
+    case LP_TAPE_DRIVE: case LP_TAPE_WOW: case LP_TAPE_FLUT: case LP_TAPE_HISS: {
+        int k = p - LP_TAPE_DRIVE;
+        if (tape_is_on()) {
+            float *t[4] = { &g_tape_drive, &g_tape_wow, &g_tape_flut, &g_tape_hiss };
+            *t[k] = v;
+            if (!tape_is_on()) { g_tape_last[0] = g_tape_last[1] = g_tape_last[2] = g_tape_last[3] = 0.0f; }   /* (all down: off) */
+        } else g_tape_last[k] = v;
+        break;
+    }
+    case LP_WARM: if (warm_is_on()) { g_warm = v; if (v > 0.004f) g_warm_last = v; } else if (v > 0.004f) g_warm_last = v; break;
+    case LP_VIB_DEPTH: if (vib_is_on()) { g_vib = v; if (v > 0.004f) g_vib_last = v; } else if (v > 0.004f) g_vib_last = v; break;
+    case LP_VIB_RATE: g_vib_rate = v; break;
+    case LP_CR_BITS: if (crush_is_on()) { g_cr_b = lp_01step(v, 9); if (crush_is_on()) { g_cr_bl = g_cr_b; g_cr_rl = g_cr_r; } } else g_cr_bl = lp_01step(v, 9); break;
+    case LP_CR_RATE: if (crush_is_on()) { g_cr_r = lp_01step(v, 9); if (crush_is_on()) { g_cr_bl = g_cr_b; g_cr_rl = g_cr_r; } } else g_cr_rl = lp_01step(v, 9); break;
+    case LP_ATTACK: g_attack = v; break;  case LP_DECAY: g_decay = v; break;
+    case LP_ARP_MODE: {
+        int m = 1 + lp_01step(v, ARP_MODES - 1);
+        if (g_arp_mode != ARP_OFF) { if (m != g_arp_mode) { g_arp_mode = m; g_arp_reset = 1; } }
+        g_arp_last = m;
+        break;
+    }
+    case LP_ARP_RATE: g_arp_rate = lp_01step(v, ARP_RATES); break;
+    case LP_ARP_GATE: g_arp_gate = 0.1f + 0.9f * v; break;
+    case LP_ARP_OCT: g_arp_oct = 1 + lp_01step(v, 4); break;
+    case LP_ARP_GLIDE: g_arp_glide = v; break;  case LP_ARP_VIB: g_arp_vib = v; break;
+    case LP_MELLO: g_mel_level = v; if (v > 0.005f) g_mel_last = v; break;
+    default: break;
+    }
+}
+static void lp_pct(char *b, float v) { int n = (int)(clamp01(v) * 100.0f + 0.5f); b[0] = (char)('0' + n / 100); b[1] = (char)('0' + (n / 10) % 10); b[2] = (char)('0' + n % 10); b[3] = '%'; b[4] = 0; }
+/* its value, as words */
+LFM_API const char *lfm_param_text(int p) {
+    static char b[16];
+    switch (p) {
+    case LP_REV_TYPE: return g_rev_type ? "PLATE" : "HALL";
+    case LP_CR_BITS: { int i = crush_is_on() ? g_cr_b : g_cr_bl; if (!i) return "OFF"; b[0] = (char)('0' + CR_BITS[i] / 10); b[1] = (char)('0' + CR_BITS[i] % 10); b[2] = 0; return CR_BITS[i] < 10 ? b + 1 : b; }
+    case LP_CR_RATE: return CR_RNAME[crush_is_on() ? g_cr_r : g_cr_rl];
+    case LP_VIB_RATE: { int t = (int)(vib_hz() * 10.0f + 0.5f); b[0] = (char)('0' + t / 10); b[1] = '.'; b[2] = (char)('0' + t % 10); b[3] = 'H'; b[4] = 'Z'; b[5] = 0; return b; }
+    case LP_ARP_MODE: return ARP_NAMES[lp_arp_shown()];
+    case LP_ARP_RATE: return ARP_RATE_NAMES[g_arp_rate];
+    case LP_ARP_OCT: b[0] = (char)('0' + g_arp_oct); b[1] = 0; return b;
+    case LP_ARP_GLIDE: { int ms = (int)((0.002f + g_arp_glide * g_arp_glide * 0.6f) * 1000.0f + 0.5f); int i = 0; if (ms >= 100) b[i++] = (char)('0' + ms / 100); if (ms >= 10) b[i++] = (char)('0' + (ms / 10) % 10); b[i++] = (char)('0' + ms % 10); b[i++] = 'M'; b[i++] = 'S'; b[i] = 0; return b; }
+    default: lp_pct(b, lfm_param_get(p)); return b;
+    }
+}
+
+/* the monitors' tabs: REV ECHO TAPE WARM VIB CRUSH ENV in the FX monitor, then the ARP's */
+enum { LT_REV, LT_ECHO, LT_TAPE, LT_WARM, LT_VIB, LT_CRUSH, LT_ENV, LT_ARP, LT_COUNT };
+static const char *const LT_NAME[LT_COUNT] = { "REV", "ECHO", "TAPE", "WARM", "VIB", "CRUSH", "ENV", "ARP" };
+LFM_API int lfm_tab_count(void) { return LT_COUNT; }
+LFM_API const char *lfm_tab_name(int t) { return (t >= 0 && t < LT_COUNT) ? LT_NAME[t] : ""; }
+/* the parameter in each of a tab's four rows (-1: none) */
+LFM_API int lfm_tab_param(int t, int row) {
+    static const int8_t P[LT_COUNT][4] = {
+        { LP_REV_MIX, LP_REV_SIZE, LP_REV_TONE, LP_REV_TYPE }, { LP_DLY_MIX, LP_DLY_TIME, LP_DLY_FB, LP_DLY_TONE },
+        { LP_TAPE_DRIVE, LP_TAPE_WOW, LP_TAPE_FLUT, LP_TAPE_HISS }, { LP_WARM, -1, -1, -1 }, { LP_VIB_DEPTH, LP_VIB_RATE, -1, -1 },
+        { LP_CR_BITS, LP_CR_RATE, -1, -1 }, { LP_ATTACK, LP_DECAY, -1, -1 }, { LP_ARP_MODE, LP_ARP_RATE, LP_ARP_GATE, LP_ARP_OCT } };
+    if (t < 0 || t >= LT_COUNT || row < 0 || row > 3) return -1;
+    if (t == LT_ARP && ARP_IS_GLIDE(lp_arp_shown())) { static const int8_t G[4] = { LP_ARP_MODE, LP_ARP_GLIDE, LP_ARP_VIB, -1 }; return G[row]; }
+    return P[t][row];
+}
+static float lt_rev_last = 0.25f, lt_dly_last = 0.3f;
+/* on (1), off (0), or no switch (-1: the envelope) */
+LFM_API int lfm_tab_on(int t) {
+    switch (t) {
+    case LT_REV: return g_rev_mix > 0.004f;  case LT_ECHO: return g_dly_mix > 0.004f;
+    case LT_TAPE: return tape_is_on();  case LT_WARM: return warm_is_on();  case LT_VIB: return vib_is_on();
+    case LT_CRUSH: return crush_is_on();  case LT_ARP: return g_arp_mode != ARP_OFF;
+    default: return -1;
+    }
+}
+LFM_API void lfm_tab_toggle(int t) {
+    switch (t) {
+    case LT_REV: if (g_rev_mix > 0.004f) { lt_rev_last = g_rev_mix; g_rev_mix = 0.0f; } else g_rev_mix = lt_rev_last > 0.02f ? lt_rev_last : 0.25f; break;
+    case LT_ECHO: if (g_dly_mix > 0.004f) { lt_dly_last = g_dly_mix; g_dly_mix = 0.0f; } else g_dly_mix = lt_dly_last > 0.02f ? lt_dly_last : 0.3f; break;
+    case LT_TAPE: tape_toggle(); break;  case LT_WARM: warm_toggle(); break;  case LT_VIB: vib_toggle(); break;
+    case LT_CRUSH: crush_toggle(); break;
+    case LT_ARP:                                     /* (as tapping ARP in its window) */
+        if (g_arp_mode != ARP_OFF) { g_arp_last = g_arp_mode; g_arp_mode = ARP_OFF; }
+        else g_arp_mode = g_arp_last != ARP_OFF ? g_arp_last : ARP_UP;
+        g_arp_reset = 1;
+        break;
+    default: break;
+    }
+}
+
+/* the organs' own buttons: 1 FARFISA (VIB, BOOSTER), 2 HAMMOND (LESLIE), 0 none */
+LFM_API int lfm_ctx(void) { return (g_view == VIEW_HOME && g_bank == 0 && g_hm) ? (g_org ? 1 : 2) : 0; }
+LFM_API const char *lfm_ctx_text(int k) {
+    static const char *const VIB[4] = { "LIGHT FAST", "LIGHT SLOW", "HEAVY FAST", "HEAVY SLOW" };
+    static const char *const LES[3] = { "OFF", "SLOW", "FAST" };
+    static const char *const BOO[4] = { "OFF", "MTB", "MTB+", "ALL" };
+    if (lfm_ctx() == 1) return k == 0 ? VIB[(g_ff_deep ? 2 : 0) + (g_ff_fast ? 0 : 1)] : BOO[g_ff_boost & 3];
+    if (lfm_ctx() == 2) return k == 0 ? LES[g_hm_les < 0 ? 0 : (g_hm_les > 2 ? 2 : g_hm_les)] : "";
+    return "";
+}
+/* BOOSTER: OFF, MTB, MTB+, ALL (as tapping HOME on the FARFISA) */
+LFM_API void lfm_boost_step(void) { if (lfm_ctx() == 1) g_ff_boost = (g_ff_boost + 1) & 3; }
+/* what the TEMPO knob (ALGORITHM) does here */
+LFM_API const char *lfm_algo_label(void) {
+    if (lfm_ctx() == 1) return "PRESET";
+    if (g_view == VIEW_HOME && g_bank == BANK_OMNI) return "BANK";
+    return "TEMPO";
+}
+/* OCT - / OCT +: the notes from the DAW (and the window's keyboard) moved by as many octaves - but not OMNI's
+ * (its keys are its chords and strings: OCT moves its chord itself) or the RHYTHM bank's (its keys are its drums) */
+LFM_API int lfm_midi_shift(void) {
+    if (g_bank == BANK_OMNI || g_bank == BANK_RHYTHM || g_rhythm_ui) return 0;
+    return 12 * g_octave_shift;
+}
+/* PLAY: the RHYTHM bank's beats stopped, or the last ones started again (the first beat, if none yet) */
+static int lb_last[2] = { 0, -1 };
+LFM_API int lfm_beat_on(void) { return g_beat_sel[0] >= 0 || g_beat_sel[1] >= 0; }
+LFM_API void lfm_beat_toggle(void) {
+    if (lfm_beat_on()) { lb_last[0] = g_beat_sel[0]; lb_last[1] = g_beat_sel[1]; g_beat_sel[0] = g_beat_sel[1] = -1; }
+    else { g_beat_sel[0] = lb_last[0] >= 0 ? lb_last[0] : 0; g_beat_sel[1] = lb_last[1]; }
+}
+/* back to the bank's own screen (the plugin keeps it there: the effects and the ARP are in their monitors) */
+LFM_API void lfm_home(void) { if (g_view != VIEW_HOME && g_view != VIEW_SPLASH) { g_view = VIEW_HOME; g_need_full_clear = 1; } }

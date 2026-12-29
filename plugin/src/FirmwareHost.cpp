@@ -37,7 +37,13 @@ bool FirmwareHost::load()
             && get (tempo, "lfm_tempo") && get (getTempo, "lfm_get_tempo") && get (stateSize, "lfm_state_size")
             && get (getState, "lfm_get_state") && get (setState, "lfm_set_state") && get (modeCount, "lfm_mode_count")
             && get (modeName, "lfm_mode_name") && get (getMode, "lfm_get_mode") && get (setMode, "lfm_set_mode")
-            && get (knobLabel, "lfm_knob_label") && get (cardButton, "lfm_card_button") && get (click, "lfm_click");
+            && get (knobLabel, "lfm_knob_label") && get (cardButton, "lfm_card_button") && get (click, "lfm_click")
+            && get (paramCount, "lfm_param_count") && get (paramName, "lfm_param_name") && get (paramSteps, "lfm_param_steps")
+            && get (paramGet, "lfm_param_get") && get (paramSet, "lfm_param_set") && get (paramText, "lfm_param_text")
+            && get (tabCount, "lfm_tab_count") && get (tabName, "lfm_tab_name") && get (tabParam, "lfm_tab_param")
+            && get (tabOn, "lfm_tab_on") && get (tabToggle, "lfm_tab_toggle") && get (ctx, "lfm_ctx") && get (ctxText, "lfm_ctx_text")
+            && get (boostStep, "lfm_boost_step") && get (algoLabel, "lfm_algo_label") && get (midiShift, "lfm_midi_shift")
+            && get (beatOn, "lfm_beat_on") && get (beatToggle, "lfm_beat_toggle") && get (home, "lfm_home");
     if (! all) { error = "the firmware library is incomplete"; dlclose (handle); handle = nullptr; setup = nullptr; return false; }
     return true;
 }

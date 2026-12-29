@@ -2,6 +2,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <atomic>
+#include <array>
 #include "FirmwareHost.h"
 
 // The FM-1's button ids (fm1.h)
@@ -40,10 +41,23 @@ public:
     FirmwareHost fw;
     juce::MidiKeyboardState keyboardState;
     std::atomic<uint32_t> heldButtons { 0 };          // the FM-1 buttons held from the window
+    std::atomic<uint32_t> tappedButtons { 0 };        // (and each press, held for one block at least: a quick click counts)
+    void pressButton (int bit)   { heldButtons.fetch_or (1u << bit); tappedButtons.fetch_or (1u << bit); }
+    void releaseButton (int bit) { heldButtons.fetch_and (~(1u << bit)); }
     std::atomic<int> encoder[7] {};                    // clicks waiting for each encoder
     std::atomic<bool> followTempo { true };
     void requestMode (int m)          { pendingMode.store (m); }
     void requestClick (int x, int y)  { pendingClick.store ((x << 16) | (y & 0xFFFF)); }
+    // (1.4) the window's changes, done between audio blocks (from the window's thread only)
+    enum CmdKind { cmdParam, cmdTab, cmdBoost, cmdTempo, cmdBeat, cmdHome };
+    void command (int kind, int a = 0, float v = 0.0f)
+    {
+        const uint32_t w = cmdW.load (std::memory_order_relaxed);
+        if (w - cmdR.load (std::memory_order_acquire) >= (uint32_t) cmdQ.size()) return;   // (full: dropped)
+        cmdQ[w % cmdQ.size()] = { kind, a, v };
+        cmdW.store (w + 1, std::memory_order_release);
+    }
+    std::atomic<float> peak[2] {};                     // the output's level, for the meter (the window lets it fall)
 
 private:
     void pull();                                       // one firmware block into the FIFO
@@ -55,6 +69,10 @@ private:
     juce::LagrangeInterpolator interp[2];
     int64_t blocksRun = 0;
     bool leftSplash = false;
+    struct Cmd { int kind, a; float v; };
+    std::array<Cmd, 256> cmdQ {};
+    std::atomic<uint32_t> cmdW { 0 }, cmdR { 0 };
+    int16_t noteMap[16][128];                         // (OCT: each note from the DAW, where it went - its note off goes there too)
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (LowreyProcessor)
 };

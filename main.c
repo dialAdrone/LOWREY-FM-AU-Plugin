@@ -1297,7 +1297,13 @@ static void draw_text_blit(uint32_t x, uint32_t y, const char *s,
  * newer fm1.h with fm1_battery(); without it, the star stays there) */
 #ifdef FM1_BATTERY_FULL
 static int g_batt = -2, g_prev_batt = -3;
-static void draw_battery_icon(uint32_t x, uint32_t y, int level) {
+/* (v392) the FM-1's how-to lines along the screen's foot: left out of the plugin (LFM_PLUGIN), which has buttons of its own */
+#ifdef LFM_PLUGIN
+#define HINT_TEXT(...) ((void)0)
+#else
+#define HINT_TEXT(...) draw_text_blit(__VA_ARGS__)
+#endif
+__attribute__((unused)) static void draw_battery_icon(uint32_t x, uint32_t y, int level) {
     uint16_t frame = (level == FM1_BATTERY_USB) ? 0x07FFu : (level == 0 ? 0xF800u : (level < 0 ? COL_DIM : COL_TEXT));
     fm1_lcd_fill_rect(x, y, 16u, 8u, frame);                    /* the case */
     fm1_lcd_fill_rect(x + 1u, y + 1u, 14u, 6u, COL_STAGE_BG);
@@ -4517,8 +4523,10 @@ static void render_screen(void) {
             vbuf[5] = (char)('0' + (vol_pct / 10) % 10);
             vbuf[6] = (char)('0' + (vol_pct % 10));
             draw_text_blit(152u, 5u, vbuf, COL_TEXT, COL_STAGE_BG, 1u);
-#ifdef FM1_BATTERY_FULL
+#if defined(FM1_BATTERY_FULL) && !defined(LFM_PLUGIN)
             draw_battery_icon(214u, 5u, g_batt);
+#elif defined(LFM_PLUGIN)
+            /* (the plugin: no battery) */
 #else
             draw_retro_star(230u, 6u, sounding ? COL_GOLD_HI : COL_GOLD, COL_STAGE_BG);
 #endif
@@ -4668,8 +4676,8 @@ static void render_screen(void) {
                 draw_bar_meter(172u, 171u, 28u, 11u, g_pk_flt, COL_LEAF_MD);
                 format_pct(pbuf, g_pk_flt);
                 draw_text_blit(204u, 173u, pbuf, COL_TEXT, COL_STAGE_BG, 1u);
-                draw_text_blit(12u, 204u, "K1:REV K2:DLY K3:VOL K4:FLT", COL_GOLD, COL_STAGE_BG, 1u);
-                draw_text_blit(12u, 218u, "HOLD ARP:ARP  FX: VIBRATO", COL_DIM, COL_STAGE_BG, 1u);
+                HINT_TEXT(12u, 204u, "K1:REV K2:DLY K3:VOL K4:FLT", COL_GOLD, COL_STAGE_BG, 1u);
+                HINT_TEXT(12u, 218u, "HOLD ARP:ARP  FX: VIBRATO", COL_DIM, COL_STAGE_BG, 1u);
                 g_prev_mello_key = -99;
             }
         } else if (g_bank == BANK_OMNI) {
@@ -4798,8 +4806,8 @@ static void render_screen(void) {
                 draw_bar_meter(162u, 171u, 36u, 11u, g_beat_tone, COL_LEAF_MD);
                 format_pct(pbuf, g_beat_tone);
                 draw_text_blit(202u, 173u, pbuf, COL_TEXT, COL_STAGE_BG, 1u);
-                draw_text_blit(12u, 204u, "TAP:BEAT ALGO:BPM K3:VOL K4:TONE", COL_GOLD, COL_STAGE_BG, 1u);
-                draw_text_blit(12u, 218u, "HOLD PLAY:DRUM SEQ     HOME:BACK", COL_DIM, COL_STAGE_BG, 1u);
+                HINT_TEXT(12u, 204u, "TAP:BEAT ALGO:BPM K3:VOL K4:TONE", COL_GOLD, COL_STAGE_BG, 1u);
+                HINT_TEXT(12u, 218u, "HOLD PLAY:DRUM SEQ     HOME:BACK", COL_DIM, COL_STAGE_BG, 1u);
                 g_prev_mello_key = -99;
             }
             {   /* (v383) the tempo, for a moment after ALGORITHM turns it - where the other banks show it */
@@ -4854,10 +4862,10 @@ static void render_screen(void) {
             draw_text_blit(202u, 173u, pbuf, COL_TEXT, COL_STAGE_BG, 1u);
 
             if (g_bank == BANK_SHAPES) {
-                draw_text_blit(12u, 204u, "TAP: IN/OUT  K3:MODE K4:FLT", COL_GOLD, COL_STAGE_BG, 1u);
+                HINT_TEXT(12u, 204u, "TAP: IN/OUT  K3:MODE K4:FLT", COL_GOLD, COL_STAGE_BG, 1u);
             } else {
-            draw_text_blit(12u, 204u, "SEL:HLD SAVE:AD K3:DEC K4:FLT", COL_GOLD, COL_STAGE_BG, 1u);
-            draw_text_blit(12u, 218u, (g_hm && g_bank == 0) ? (g_org ? "PRESETS:VIB HOME:BOOST" : "PRESETS: LESLIE OFF/SLOW/FAST") : "HOLD SAVE: MELLO ON/OFF", COL_DIM, COL_STAGE_BG, 1u);   /* (HAMMOND: no Mellotron - its LESLIE) */
+            HINT_TEXT(12u, 204u, "SEL:HLD SAVE:AD K3:DEC K4:FLT", COL_GOLD, COL_STAGE_BG, 1u);
+            HINT_TEXT(12u, 218u, (g_hm && g_bank == 0) ? (g_org ? "PRESETS:VIB HOME:BOOST" : "PRESETS: LESLIE OFF/SLOW/FAST") : "HOLD SAVE: MELLO ON/OFF", COL_DIM, COL_STAGE_BG, 1u);   /* (HAMMOND: no Mellotron - its LESLIE) */
             }
             g_prev_mello_key = -99;   /* the panel was repainted: redraw the strip */
         }
