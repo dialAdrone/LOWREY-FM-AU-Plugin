@@ -4,5 +4,4 @@ au plugin and standalone program of the lowrey FM-1 firmware, tested and working
 More details can be found in the FM-1 Firmwares repository:
 [Lowrey FM firmware for the M-VAVE FM-1](https://github.com/dialAdrone/Lowrey-FM-v-1.0)
 
-<img width="480" height="480" alt="lowrey_fm_v1_2(1)" src="https://github.com/user-attachments/assets/ef50ba5f-b1b8-47b6-8ac8-ab2c35b466f3" />
-
+<img width="720" height="456" alt="lowrey_fm_plugin" src="https://github.com/user-attachments/assets/2c86c8e1-8c9c-42f0-acce-1f24f92d958b" />
