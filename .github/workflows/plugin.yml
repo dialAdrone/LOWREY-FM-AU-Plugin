@@ -1,11 +1,17 @@
-# Builds Lowrey FM's Audio Unit for Logic on GitHub's Mac machines, checks it with
-# Apple's own AU test (auval), and offers it as a download on the run's page.
+# Builds Lowrey FM on GitHub's machines: on a Mac the Audio Unit (checked with Apple's auval), the VST3 and the
+# app; on Windows the VST3 and the app. Each run offers them as downloads on its page; a published release gets
+# them attached.
 name: Build the Logic plugin
 
 on:
   push:
     paths: [ "main.c", "fm1.h", "plugin/**", ".github/workflows/plugin.yml" ]
   workflow_dispatch:
+  release:                 # a release published on GitHub: built, and its zips attached to it
+    types: [ published ]
+
+permissions:
+  contents: write
 
 jobs:
   mac:
@@ -25,13 +31,15 @@ jobs:
         run: |
           COMP=$(find build -name "Lowrey FM.component" -type d | head -1)
           APP=$(find build -name "Lowrey FM.app" -type d | head -1)
+          VST=$(find build -name "Lowrey FM.vst3" -type d | head -1)
           echo "COMP=$COMP" >> $GITHUB_ENV
           echo "APP=$APP" >> $GITHUB_ENV
+          echo "VST=$VST" >> $GITHUB_ENV
           ls -la "$COMP/Contents/Resources"
-          codesign --force --sign - "$COMP/Contents/Resources/LowreyFirmware.dylib"
-          codesign --force --deep --sign - "$COMP"
-          codesign --force --sign - "$APP/Contents/Resources/LowreyFirmware.dylib"
-          codesign --force --deep --sign - "$APP"
+          for B in "$COMP" "$APP" "$VST"; do
+            codesign --force --sign - "$B/Contents/Resources/LowreyFirmware.dylib"
+            codesign --force --deep --sign - "$B"
+          done
 
       - name: Check with Apple's AU validator
         run: |
@@ -47,8 +55,50 @@ jobs:
           mkdir out
           ditto -c -k --keepParent "$COMP" "out/Lowrey-FM-AU.zip"
           ditto -c -k --keepParent "$APP" "out/Lowrey-FM-Standalone.zip"
+          ditto -c -k --keepParent "$VST" "out/Lowrey-FM-VST3-Mac.zip"
 
       - uses: actions/upload-artifact@v4
         with:
           name: Lowrey-FM-for-Logic
           path: out/*.zip
+
+      - name: Attach to the release
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ github.event.release.tag_name }}" out/*.zip --clobber --repo "${{ github.repository }}"
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        run: cmake -S plugin -B build -G "Visual Studio 17 2022" -A x64 -T ClangCL
+
+      - name: Build
+        run: cmake --build build --config Release --parallel 4
+
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force out | Out-Null
+          $vst = Get-ChildItem build -Recurse -Directory -Filter "Lowrey FM.vst3" | Select-Object -First 1
+          $exe = Get-ChildItem build -Recurse -File -Filter "Lowrey FM.exe" | Select-Object -First 1
+          Get-ChildItem -Recurse $vst.FullName | Select-Object FullName
+          Compress-Archive -Path $vst.FullName -DestinationPath "out/Lowrey-FM-VST3-Windows.zip"
+          $app = New-Item -ItemType Directory -Force "app/Lowrey FM"
+          Copy-Item $exe.FullName $app
+          Copy-Item (Join-Path $exe.DirectoryName "LowreyFirmware.dll") $app
+          Compress-Archive -Path $app -DestinationPath "out/Lowrey-FM-Windows-App.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Lowrey-FM-for-Windows
+          path: out/*.zip
+
+      - name: Attach to the release
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ github.event.release.tag_name }}" (Get-ChildItem out/*.zip).FullName --clobber --repo "${{ github.repository }}"
