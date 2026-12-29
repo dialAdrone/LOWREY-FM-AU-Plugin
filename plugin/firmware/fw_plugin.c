@@ -8,7 +8,11 @@
 #define LFM_PLUGIN                        /* (1.4: no battery, no FM-1 how-to lines on the screen) */
 #include "main.c"
 
+#ifdef _WIN32
+#define LFM_API __declspec(dllexport)
+#else
 #define LFM_API __attribute__((visibility("default")))
+#endif
 
 /* ---- the FM-1's API, in memory ---- */
 volatile fm1_in_t fm1_in;

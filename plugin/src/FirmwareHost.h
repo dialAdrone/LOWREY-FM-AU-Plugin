@@ -1,4 +1,4 @@
-// Loads Lowrey FM's firmware (LowreyFirmware.dylib, inside the plugin's bundle) for one
+// Loads Lowrey FM's firmware (LowreyFirmware.dylib in the bundle on a Mac, LowreyFirmware.dll beside it on Windows) for one
 // plugin instance. Each instance loads its own copy of the library, so each has its
 // own firmware memory: several Lowrey FMs in one Logic project don't mix up.
 #pragma once
@@ -55,4 +55,5 @@ struct FirmwareHost
 
 private:
     void* handle = nullptr;
+    juce::File copyFile;
 };
